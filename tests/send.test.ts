@@ -71,8 +71,9 @@ describe('replies', () => {
     expect(outcome.result).toBe('delivered');
     expect(outcome.reply).toHaveLength(2048);
     await until(async () => closed);
-    // Some more was already on its way, but far from endless.
-    expect(written).toBeLessThan(2 * 1024 * 1024);
+    // This also counts what waits in the system's own buffers, which can
+    // grow to about 10 MB on Linux. Reading on would pass 16 MB quickly.
+    expect(written).toBeLessThan(16 * 1024 * 1024);
   });
 
   it('counts the status when the rest of the reply never comes', async () => {
