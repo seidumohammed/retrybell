@@ -1,0 +1,49 @@
+name: Checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: retrybell
+          POSTGRES_PASSWORD: retrybell_dev
+          POSTGRES_DB: retrybell_test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+      redis:
+        image: redis:8
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://retrybell:retrybell_dev@127.0.0.1:5432/retrybell_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379/1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+      # The certificate tests listen on port 443, as real receivers do.
+      - run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=443
+      - run: npm test
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t retrybell .
+      # It must refuse to start without settings, and say which are missing.
+      - run: docker run --rm retrybell 2>&1 | grep "DATABASE_URL"

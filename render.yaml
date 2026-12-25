@@ -1,0 +1,33 @@
+# Render reads this file to create the live demo. The database is on Neon.
+services:
+  - type: web
+    name: retrybell
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: DATABASE_URL
+        sync: false # Render asks for this once. Paste the Neon address there.
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: retrybell-queue
+          property: connectionString
+      - key: ENCRYPTION_KEY
+        generateValue: true # 32 random bytes in base64. Never change it later.
+      - key: DEMO_ENABLED
+        value: 'true'
+      - key: VISITOR_ADDRESS_HEADER
+        value: cf-connecting-ip
+      - key: WORKER_CONCURRENCY
+        value: '20'
+
+  - type: keyvalue
+    name: retrybell-queue
+    plan: free
+    region: frankfurt
+    ipAllowList: [] # Only our own services can connect.
+    maxmemoryPolicy: noeviction # Refuse new work rather than forget some.

@@ -1,0 +1,60 @@
+{
+  "name": "retrybell",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Delivers webhooks reliably, with signatures, retries and live logs",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "redis": "node scripts/dev-redis.mjs",
+    "db": "node scripts/dev-db.mjs",
+    "migrate": "node --import tsx --env-file=.env src/cli/migrate.ts",
+    "create-sender": "node --import tsx --env-file=.env src/cli/create-sender.ts",
+    "create-user": "node --import tsx --env-file=.env src/cli/create-user.ts",
+    "dev": "node --watch --import tsx --env-file=.env src/main.ts all",
+    "api": "node --import tsx --env-file=.env src/main.ts api",
+    "worker": "node --import tsx --env-file=.env src/main.ts worker",
+    "first-delivery": "node --import tsx --env-file=.env scripts/first-delivery.ts",
+    "web": "vite --config web/vite.config.ts",
+    "build": "tsc -p tsconfig.build.json && vite build --config web/vite.config.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/static": "^10.1.3",
+    "fastify": "^5.12.10",
+    "ipaddr.js": "^2.5.0",
+    "kysely": "^0.29.10",
+    "pg": "^8.23.1",
+    "pino": "^10.4.0",
+    "redis": "^6.4.0",
+    "undici": "^7.30.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/schibsted-grotesk": "^5.3.1",
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "selfsigned": "^5.5.0",
+    "standardwebhooks": "^1.4.2",
+    "tsx": "^4.23.16",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
