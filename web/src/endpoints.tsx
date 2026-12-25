@@ -1,7 +1,19 @@
 import { useState } from 'react';
-import { call, messageOf, useLive, useLoad, type Endpoint, type Overview } from './api';
+import {
+  call,
+  messageOf,
+  useLive,
+  useLoad,
+  useNow,
+  type Endpoint,
+  type Overview,
+} from './api';
+import { fromNow, lengthOf } from './marks';
 import { Loading, Problem, RECEIVERS, Title } from './parts';
 import { Link } from './router';
+
+/** The same limit as in the worker. */
+const SLOW_MS = 2_000;
 
 export function Endpoints() {
   const { data, error, reload } = useLoad<Overview>('/overview');
@@ -49,7 +61,9 @@ function OneEndpoint(props: {
   reload: () => Promise<void>;
 }) {
   const { endpoint, customerId, reload } = props;
-  const { counts } = endpoint;
+  const { counts, restsUntil, usualMs } = endpoint;
+  const now = useNow();
+  const isResting = restsUntil !== null && Date.parse(restsUntil) > now;
   const [isBusy, setBusy] = useState(false);
   const [note, setNote] = useState('');
 
@@ -92,6 +106,23 @@ function OneEndpoint(props: {
         {counts.held > 0 && <span className="is-held">{counts.held} held</span>}
         <Link href={`/deliveries?customer=${customerId}`}>See deliveries</Link>
       </p>
+      {usualMs !== null && usualMs > SLOW_MS && (
+        <p className="quiet">
+          Slow: usually answers after {lengthOf(usualMs)}. It shares places with other
+          slow endpoints, so that quick ones do not wait.
+        </p>
+      )}
+      {restsUntil && !endpoint.pausedAt && (
+        <div className="paused is-resting">
+          <p>
+            <strong>{isResting ? 'Resting.' : 'Rest over.'}</strong>{' '}
+            {endpoint.failuresInARow} failures in a row.{' '}
+            {isResting
+              ? `One delivery goes out as a test ${fromNow(restsUntil, now)}.`
+              : 'The next delivery is a test.'}
+          </p>
+        </div>
+      )}
       {endpoint.pausedAt && (
         <div className="paused">
           <p>

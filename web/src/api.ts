@@ -22,6 +22,8 @@ export interface Delivery {
   url: string;
   builtInReceiver: string | null;
   pauseReason: string | null;
+  /** The end of the endpoint's rest. In the past, it waits for a test. */
+  restsUntil: string | null;
   createdAt: string;
   attemptsStarted: number;
   dueAt: string | null;
@@ -45,6 +47,9 @@ export interface Endpoint {
   eventTypes: string[];
   pausedAt: string | null;
   pauseReason: string | null;
+  restsUntil: string | null;
+  failuresInARow: number;
+  usualMs: number | null;
   counts: Counts;
 }
 

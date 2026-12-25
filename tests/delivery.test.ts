@@ -51,6 +51,12 @@ async function sendEvent(customerId: string, data = {}) {
   return { eventId: body.id as string, deliveryId: delivery.id as string };
 }
 
+const itemOf = (id: string, endpointId: string) => ({
+  id,
+  endpointId,
+  senderId: account.senderId,
+});
+
 const finished = (deliveryId: string) =>
   until(async () => {
     const { body } = await account.call('GET', `/deliveries/${deliveryId}`);
@@ -109,8 +115,12 @@ describe('with a running worker', () => {
       Array.from({ length: 40 }, (_, i) => sendEvent(customer.id, { i })),
     );
     await Promise.all(sent.map((item) => finished(item.deliveryId)));
-    const ids = receiver.received.map((item) => item.headers['webhook-id']);
-    expect(ids.sort()).toEqual(sent.map((item) => item.eventId).sort());
+    // A retry from the test before may arrive here too, so look only at ours.
+    const ours = sent.map((item) => item.eventId);
+    const ids = receiver.received
+      .map((item) => String(item.headers['webhook-id']))
+      .filter((id) => ours.includes(id));
+    expect(ids.sort()).toEqual(ours.sort());
   });
 });
 
@@ -121,7 +131,7 @@ describe('without a running worker', () => {
     expect((await account.call('DELETE', `/endpoints/${endpoint.id}`)).status).toBe(
       204,
     );
-    await deliver(product.workerParts, deliveryId);
+    await deliver(product.workerParts, itemOf(deliveryId, endpoint.id));
     expect(await finished(deliveryId)).toMatchObject({
       status: 'cancelled',
       attempts: [],
@@ -130,10 +140,12 @@ describe('without a running worker', () => {
   });
 
   it('sends once when the same delivery is taken five times', async () => {
-    const { customer } = await newEndpoint();
+    const { customer, endpoint } = await newEndpoint();
     const { deliveryId } = await sendEvent(customer.id);
     await Promise.all(
-      Array.from({ length: 5 }, () => deliver(product.workerParts, deliveryId)),
+      Array.from({ length: 5 }, () =>
+        deliver(product.workerParts, itemOf(deliveryId, endpoint.id)),
+      ),
     );
     expect(receiver.received).toHaveLength(1);
   });
@@ -146,7 +158,7 @@ describe('without a running worker', () => {
       .where('id', '=', endpoint.id)
       .execute();
     const { deliveryId } = await sendEvent(customer.id);
-    await deliver(product.workerParts, deliveryId);
+    await deliver(product.workerParts, itemOf(deliveryId, endpoint.id));
     expect(await attempted(deliveryId)).toMatchObject({
       status: 'waiting',
       attempts: [{ result: 'address_refused', statusCode: null }],

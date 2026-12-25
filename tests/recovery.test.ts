@@ -122,9 +122,9 @@ describe('recovery', () => {
     (await account.call('GET', `/deliveries/${id}`)).body;
   /** What a free worker would do now. Returns the delivery it took, if any. */
   async function workOnce(using = parts) {
-    const { id } = await product.queue.take(clock, LOAN);
-    if (id) await deliver(using, id);
-    return id;
+    const { item } = await product.queue.take(clock, LOAN);
+    if (item) await deliver(using, item);
+    return item?.id ?? null;
   }
 
   /** A worker that borrows a delivery and then waits until the test answers. */
@@ -210,7 +210,7 @@ describe('recovery', () => {
     const id = await sendEvent(customerId);
 
     const first = hangingWorker();
-    const { id: taken } = await product.queue.take(clock, LOAN);
+    const { item: taken } = await product.queue.take(clock, LOAN);
     const late = deliver(first.parts, taken!);
     await first.isSending;
 
@@ -301,10 +301,11 @@ describe('recovery', () => {
 
   it('corrects the queue when it says "now" too early', async () => {
     answer = (response) => response.writeHead(503).end();
-    const { customerId } = await newEndpoint();
+    const { customerId, endpointId } = await newEndpoint();
     const id = await sendEvent(customerId);
     await workOnce();
-    await product.queue.schedule(id, clock);
+    const { senderId } = account;
+    await product.queue.finish({ id, senderId, endpointId }, clock, undefined, clock);
     expect(await workOnce()).toBe(id);
     expect(receiver.received).toHaveLength(1); // Taken, but not sent.
     expect((await product.queue.take(clock, LOAN)).nextAt).toBe(clock + 5_000);

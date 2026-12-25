@@ -39,12 +39,24 @@ export function State({ status }: { status: Status }) {
   );
 }
 
+/** A rest matters only when it ends after the delivery was due. */
+export function isHeldByRest(delivery: Delivery, now: number): boolean {
+  const { status, dueAt, restsUntil } = delivery;
+  if (status !== 'waiting' || !restsUntil) return false;
+  const restEnds = Date.parse(restsUntil);
+  return restEnds > now && (!dueAt || restEnds > Date.parse(dueAt));
+}
+
 /** What the row of marks says, in words. */
 export function sentence(delivery: Delivery, now: number): string {
-  const { attempts, status, dueAt, attemptsStarted } = delivery;
+  const { attempts, status, dueAt, restsUntil, attemptsStarted } = delivery;
   const count = `${attempts.length} ${attempts.length === 1 ? 'attempt' : 'attempts'}`;
   if (status === 'sending') return `Attempt ${attemptsStarted} is running`;
   if (status === 'waiting') {
+    if (isHeldByRest(delivery, now)) {
+      const start = attempts.length ? count : 'Not sent yet';
+      return `${start}, endpoint’s rest ends ${fromNow(restsUntil!, now)}`;
+    }
     if (!attempts.length) return 'First attempt starts now';
     const isDue = !dueAt || Date.parse(dueAt) <= now;
     return `${count}, next ${isDue ? 'any moment' : fromNow(dueAt, now)}`;

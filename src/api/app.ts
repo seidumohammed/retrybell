@@ -14,6 +14,7 @@ import {
   type Resolve,
 } from '../security/address.js';
 import { encryptSecret, newSigningSecret } from '../security/secrets.js';
+import { FRESH_START, HEALTH_COLUMNS, rulesFor } from '../worker/health.js';
 import { waitsFor } from '../worker/retries.js';
 import { addDashboard } from './dashboard.js';
 import { addPages } from './pages.js';
@@ -23,11 +24,13 @@ export const ENDPOINTS_PER_CUSTOMER = 20;
 
 interface Parts {
   db: Database;
-  queue: Pick<Queue, 'add' | 'announce' | 'countUse' | 'onChange'>;
+  queue: Pick<Queue, 'add' | 'announce' | 'changeRules' | 'countUse' | 'onChange'>;
   encryptionKey: Buffer;
   localTestReceiver?: string | undefined;
   resolve?: Resolve;
   waits?: number[] | undefined;
+  /** For each sender, over all of its API keys. */
+  requestsPerMinute?: number;
   demoEnabled?: boolean;
   secureCookies?: boolean;
   visitorAddressHeader?: string | undefined;
@@ -101,6 +104,7 @@ export function buildApp(parts: Parts) {
 
   app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => {
     if (error instanceof Refusal) {
+      if (error.retryAfter) reply.header('retry-after', error.retryAfter);
       return reply
         .code(error.statusCode)
         .send({ error: { code: error.code, message: error.message } });
@@ -142,6 +146,7 @@ export function buildApp(parts: Parts) {
     db,
     queue,
     encryptionKey,
+    requestsPerMinute: parts.requestsPerMinute ?? 1_200,
     demoEnabled: parts.demoEnabled ?? false,
     secureCookies: parts.secureCookies ?? false,
     visitorAddressHeader: parts.visitorAddressHeader,
@@ -251,6 +256,8 @@ export function buildApp(parts: Parts) {
             'created_at as createdAt',
             'paused_at as pausedAt',
             'pause_reason as pauseReason',
+            'rests_until as restsUntil',
+            'usual_ms as usualMs',
           ])
           .where('customer_id', '=', customer.id)
           .where('deleted_at', 'is', null)
@@ -287,23 +294,30 @@ export function buildApp(parts: Parts) {
         const resumed = await db.transaction().execute(async (tx) => {
           const endpoint = await tx
             .updateTable('endpoints')
-            .set({ paused_at: null, pause_reason: null })
+            .set({ paused_at: null, pause_reason: null, ...FRESH_START })
             .where('id', '=', endpointId)
             .where('sender_id', '=', request.senderId)
             .where('deleted_at', 'is', null)
-            .returning('id')
+            .returning(HEALTH_COLUMNS)
             .executeTakeFirst();
           if (!endpoint) throw notFound();
-          return tx
+          const { numUpdatedRows } = await tx
             .updateTable('deliveries')
             .set({ status: 'waiting', due_at: now })
             .where('endpoint_id', '=', endpointId)
             .where('status', '=', 'held')
             .executeTakeFirst();
+          return { count: Number(numUpdatedRows), rules: rulesFor(endpoint) };
         });
+        // End a rest in the queue too. If Redis is down, it ends by itself.
+        await queue
+          .changeRules({ senderId: request.senderId, endpointId }, resumed.rules)
+          .catch((error: unknown) => {
+            request.log.error({ err: error, endpoint: endpointId }, 'Rest not ended');
+          });
         // There may be thousands, so the worker's next sweep queues them.
         await queue.announce({ senderId: request.senderId, deliveryId: null });
-        return { id: endpointId, deliveries: Number(resumed.numUpdatedRows) };
+        return { id: endpointId, deliveries: resumed.count };
       });
 
       v1.post('/events', async (request, reply) => {
@@ -347,6 +361,7 @@ export function buildApp(parts: Parts) {
             'e.url',
             'e.built_in_receiver as builtInReceiver',
             'e.pause_reason as pauseReason',
+            'e.rests_until as restsUntil',
             'd.created_at as createdAt',
             'd.attempts_started as attemptsStarted',
             'd.due_at as dueAt',

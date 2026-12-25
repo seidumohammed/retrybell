@@ -30,7 +30,7 @@ beforeAll(async () => {
     setTimeout(() => response.end('ok'), 40),
   );
   product = await startProduct(receiver.origin);
-}, 60_000);
+}, 150_000); // Compiling can be slow on a busy computer.
 afterAll(async () => {
   for (const program of programs) program.kill('SIGKILL');
   await product?.close();

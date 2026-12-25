@@ -86,6 +86,8 @@ describe('endpoints', () => {
         }),
       ),
     );
+    // Shows an overloaded computer for what it is, and not as a broken limit.
+    expect(replies.filter((reply) => reply.status >= 500)).toEqual([]);
     const made = replies.filter((reply) => reply.status === 201).length;
     expect(made).toBe(ENDPOINTS_PER_CUSTOMER - 1); // One existed already.
     expect(replies.filter((reply) => reply.status === 409)).toHaveLength(5);
@@ -148,7 +150,7 @@ describe('events', () => {
     const app = buildApp({
       db: product.db,
       encryptionKey: product.encryptionKey,
-      queue: { ...product.queue, add: down },
+      queue: { ...product.queue, add: down, countUse: down },
     });
     const reply = await app.inject({
       method: 'POST',
@@ -159,6 +161,31 @@ describe('events', () => {
     expect(reply.statusCode).toBe(202);
     const event = (await loftbook.call('GET', `/events/${reply.json().id}`)).body;
     expect(event.deliveries).toMatchObject([{ status: 'waiting' }]);
+    await app.close();
+  });
+});
+
+describe('request limits', () => {
+  it('stop one sender without touching another, and say when to return', async () => {
+    const app = buildApp({ ...product, requestsPerMinute: 3 });
+    const busy = await product.account('Busy');
+    const calm = await product.account('Calm');
+    const ask = (apiKey: string) =>
+      app.inject({
+        url: '/v1/customers',
+        headers: { authorization: `Bearer ${apiKey}` },
+      });
+    // Start early in a minute, so that the count cannot restart half way.
+    while (Date.now() % 60_000 > 55_000) await new Promise((r) => setTimeout(r, 200));
+    const codes = [];
+    for (let i = 0; i < 4; i += 1) codes.push((await ask(busy.apiKey)).statusCode);
+    expect(codes).toEqual([200, 200, 200, 429]);
+    const refused = await ask(busy.apiKey);
+    expect(refused.json().error.code).toBe('too_many');
+    const wait = Number(refused.headers['retry-after']);
+    expect(wait).toBeGreaterThan(0);
+    expect(wait).toBeLessThanOrEqual(60);
+    expect((await ask(calm.apiKey)).statusCode).toBe(200);
     await app.close();
   });
 });

@@ -562,6 +562,9 @@ pre {
   border-left: 4px solid var(--violet);
   background: var(--soft);
 }
+.paused.is-resting {
+  border-left-color: var(--amber);
+}
 .addresses li {
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
 }

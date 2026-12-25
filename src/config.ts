@@ -22,6 +22,7 @@ const settings = z
       .regex(/^\d+(\.\d+)?(,\d+(\.\d+)?)*$/, 'must be numbers with commas between')
       .transform((text) => text.split(',').map((part) => Number(part) * 1000))
       .optional(),
+    API_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).default(1_200),
     QUEUE_PREFIX: z.string().default('retrybell'),
     /** Let anyone open a temporary workspace with made-up data. */
     DEMO_ENABLED: z.stringbool().default(false),

@@ -72,6 +72,9 @@ export function addDashboard(
             'event_types as eventTypes',
             'paused_at as pausedAt',
             'pause_reason as pauseReason',
+            'rests_until as restsUntil',
+            'usual_ms as usualMs',
+            'failures_in_a_row as failuresInARow',
           ])
           .where(
             'customer_id',

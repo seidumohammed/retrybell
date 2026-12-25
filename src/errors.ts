@@ -4,6 +4,8 @@ export class Refusal extends Error {
     readonly statusCode: number,
     readonly code: string,
     message: string,
+    /** Seconds to wait before asking again. */
+    readonly retryAfter?: number,
   ) {
     super(message);
   }

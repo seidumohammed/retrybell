@@ -3,6 +3,8 @@ import { sql, type Transaction } from 'kysely';
 import type { Database, Tables } from './db/index.js';
 import { notFound, Refusal } from './errors.js';
 import { newId } from './ids.js';
+import type { NewItem } from './queue/queue.js';
+import { HEALTH_COLUMNS, rulesFor } from './worker/health.js';
 
 export const BODY_LIMIT = 256 * 1024;
 const REPEAT_KEY_HOURS = 24;
@@ -70,7 +72,7 @@ export async function saveEvent(db: Database, input: NewEvent) {
       .execute();
     const endpoints = await tx
       .selectFrom('endpoints')
-      .select(['id', 'event_types', 'paused_at'])
+      .select(['id', 'event_types', 'paused_at', ...HEALTH_COLUMNS])
       .where('customer_id', '=', input.customerId)
       .where('deleted_at', 'is', null)
       .orderBy('id')
@@ -92,7 +94,15 @@ export async function saveEvent(db: Database, input: NewEvent) {
     return {
       eventId,
       deliveries: deliveries.length,
-      ready: deliveries.filter((d) => d.due_at).map((d) => d.id),
+      ready: deliveries
+        .filter((d) => d.due_at)
+        .map((d): NewItem => ({
+          id: d.id,
+          senderId: d.sender_id,
+          endpointId: d.endpoint_id,
+          dueAt: now.getTime(),
+          rules: rulesFor(endpoints.find((e) => e.id === d.endpoint_id)!),
+        })),
       repeated: false,
     };
   });
@@ -152,6 +162,6 @@ async function claimRepeatKey(
   return {
     eventId: first.event_id,
     deliveries: first.deliveries ?? 0,
-    ready: [] as string[],
+    ready: [] as NewItem[],
   };
 }

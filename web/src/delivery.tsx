@@ -4,6 +4,7 @@ import { fromNow, lengthOf } from './marks';
 import {
   clock,
   day,
+  isHeldByRest,
   Loading,
   Marks,
   Problem,
@@ -124,6 +125,9 @@ export function DeliveryPage({ id }: { id: string }) {
 function advice(d: Delivery, now: number): string {
   const most = d.waitsMs.length + 1;
   const words = sentence(d, now);
+  if (isHeldByRest(d, now)) {
+    return `The endpoint failed several times in a row, so it rests. The rest ends ${fromNow(d.restsUntil!, now)}, and one delivery then goes out as a test. Waiting does not use up an attempt.`;
+  }
   if (d.status === 'waiting' || d.status === 'sending')
     return `${words}, of ${most} at most.`;
   if (d.status === 'failed') {

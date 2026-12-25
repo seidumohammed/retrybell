@@ -67,6 +67,7 @@ export async function fillWithSamples(
             encryptionKey,
           ),
           created_at: new Date(start),
+          usual_ms: p.receiver === 'slow' ? 4_100 : 100,
           paused_at: p.receiver === 'gone' ? new Date(closedAt) : null,
           pause_reason:
             p.receiver === 'gone' ? 'The receiver answered 410, gone.' : null,

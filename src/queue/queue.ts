@@ -1,22 +1,42 @@
 import { createClient } from 'redis';
+import { SCRIPTS } from './scripts.js';
 
-// Every unfinished delivery sits in one sorted set, scored by the time it is
-// due. PostgreSQL holds the real record. If this set is lost, the sweep in the
-// worker fills it again.
+// Redis decides what to send next, and PostgreSQL holds the real record. If
+// Redis loses everything, the sweep in the worker fills it again.
 //
-// Taking a delivery does not remove it. It moves its time to the end of the
-// loan. A worker that finishes removes it or gives it a new time. If the worker
-// dies, the loan's end arrives and another worker finds it there.
+// Each endpoint has its own line, and workers take turns between the lines. See
+// scripts.ts for how that works. Taking a delivery puts it on loan. If a worker
+// dies, the loan's end arrives and the delivery goes back in its line.
 
-// One script runs from start to finish with nothing in between, so two workers
-// cannot take the same delivery.
-const TAKE = `
-local first = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
-if #first == 0 then return {'', ''} end
-if tonumber(first[2]) > tonumber(ARGV[1]) then return {'', first[2]} end
-redis.call('ZADD', KEYS[1], ARGV[2], first[1])
-return {first[1], ''}
-`;
+export interface Limits {
+  /** Attempts running at once, over all workers. */
+  perEndpoint: number;
+  perSender: number;
+}
+export const LIMITS: Limits = { perEndpoint: 5, perSender: 20 };
+
+/** What decides how an endpoint's line is served. */
+export interface LineRules {
+  isSlow: boolean;
+  oneAtATime: boolean;
+  /** The end of a rest, or 0. */
+  notBefore: number;
+}
+
+/** A delivery, and whose line it is in. */
+export interface Item {
+  id: string;
+  endpointId: string;
+  senderId: string;
+}
+export interface NewItem extends Item {
+  dueAt: number;
+  rules: LineRules;
+}
+
+const lineOf = (item: Omit<Item, 'id'>) => `${item.senderId}:${item.endpointId}`;
+const write = (rules: LineRules) =>
+  `${rules.isSlow ? 1 : 0} ${rules.oneAtATime ? 1 : 0} ${rules.notBefore}`;
 
 const LONGEST_NAP = 1_000;
 
@@ -26,8 +46,11 @@ export interface Change {
   deliveryId: string | null;
 }
 
-export async function openQueue(url: string, prefix = 'retrybell') {
-  const due = `${prefix}:due`;
+export async function openQueue(
+  url: string,
+  prefix = 'retrybell',
+  limits: Limits = LIMITS,
+) {
   const bell = `${prefix}:bell`;
   const sweeper = `${prefix}:sweeper`;
   const changes = `${prefix}:changes`;
@@ -52,47 +75,75 @@ export async function openQueue(url: string, prefix = 'retrybell') {
     for (const watcher of watchers) watcher(change);
   });
 
+  /** Send only the script's fingerprint. Redis asks for the text if needed. */
+  async function run(name: keyof typeof SCRIPTS, now: number, ...rest: string[]) {
+    const { text, sha } = SCRIPTS[name];
+    const options = {
+      keys: [prefix],
+      arguments: [now, limits.perEndpoint, limits.perSender].map(String).concat(rest),
+    };
+    try {
+      return await client.evalSha(sha, options);
+    } catch (error) {
+      if (!String(error).includes('NOSCRIPT')) throw error;
+      return client.eval(text, options);
+    }
+  }
+
   return {
-    /** Add deliveries that are due now. Ones already here are left alone. */
-    async add(deliveryIds: string[], now = Date.now()) {
-      if (deliveryIds.length === 0) return;
-      await client
-        .multi()
-        .zAdd(
-          due,
-          deliveryIds.map((value) => ({ value, score: now })),
-          { condition: 'NX' },
-        )
-        // Wake a sleeping worker. The bell never needs many rings.
-        .lPush(bell, '1')
-        .lTrim(bell, 0, 99)
-        .exec();
+    /** Add deliveries. Ones already waiting or running are left alone. */
+    async add(items: NewItem[], now = Date.now()) {
+      if (items.length === 0) return;
+      const groups = new Map<string, [string, string, [string, number][]]>();
+      for (const item of items) {
+        const line = lineOf(item);
+        const group = groups.get(line) ?? [line, write(item.rules), []];
+        group[2].push([item.id, item.dueAt]);
+        groups.set(line, group);
+      }
+      await run('add', now, JSON.stringify([...groups.values()]));
     },
 
     /**
-     * Borrow the delivery that has been due longest. With none due, `nextAt`
-     * says when the first one will be.
+     * Borrow one delivery from the line whose turn it is. With none ready,
+     * `nextAt` says when to look again.
      */
-    async take(now: number, loanMs: number) {
-      const [id, nextAt] = (await client.eval(TAKE, {
-        keys: [due],
-        arguments: [String(now), String(now + loanMs)],
-      })) as [string, string];
-      return { id: id || null, nextAt: nextAt ? Number(nextAt) : null };
+    async take(now: number, loanMs: number, slowAllowed = true) {
+      const [line, id, nextAt, slow] = (await run(
+        'take',
+        now,
+        String(now + loanMs),
+        slowAllowed ? '1' : '',
+      )) as [string, string, string, string];
+      if (!line) return { item: null, nextAt: nextAt ? Number(nextAt) : null };
+      const [senderId, endpointId] = line.split(':') as [string, string];
+      return {
+        item: { id, senderId, endpointId, isSlow: slow === '1' },
+        nextAt: null,
+      };
+    },
+
+    /** End a loan. With a time, the delivery goes back in its line. */
+    async finish(item: Item, at: number | null, rules?: LineRules, now = Date.now()) {
+      await run(
+        'finish',
+        now,
+        lineOf(item),
+        item.id,
+        at === null ? '' : String(at),
+        rules ? write(rules) : '',
+      );
+    },
+
+    /** For an endpoint that a person has resumed. */
+    async changeRules(line: Omit<Item, 'id'>, rules: LineRules, now = Date.now()) {
+      await run('changeRules', now, lineOf(line), write(rules));
     },
 
     /** Sleep until the bell rings, the time comes, or a second has passed. */
     async nap(ms = LONGEST_NAP) {
       const time = Math.max(10, Math.min(ms, LONGEST_NAP));
       await listener.brPop(bell, time / 1000);
-    },
-
-    async schedule(deliveryId: string, at: number) {
-      await client.zAdd(due, { value: deliveryId, score: at });
-    },
-
-    async remove(deliveryId: string) {
-      await client.zRem(due, deliveryId);
     },
 
     /** One worker sweeps at a time. The turn ends by itself if it dies. */
@@ -130,10 +181,12 @@ export async function openQueue(url: string, prefix = 'retrybell') {
 
     /** Lose everything, as a Redis restart would. */
     async forgetEverything() {
-      await client.del([due, bell, sweeper]);
+      for await (const keys of client.scanIterator({ MATCH: `${prefix}:*` })) {
+        if (keys.length > 0) await client.del(keys);
+      }
     },
 
-    size: () => client.zCard(due),
+    size: async () => Number(await run('size', 0)),
 
     close() {
       for (const each of clients) each.destroy();

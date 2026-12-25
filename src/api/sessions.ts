@@ -18,6 +18,7 @@ export interface SessionParts {
   db: Database;
   queue: Pick<Queue, 'countUse'>;
   encryptionKey: Buffer;
+  requestsPerMinute: number;
   demoEnabled: boolean;
   secureCookies: boolean;
   /** The header in which the host's proxy puts the visitor's address. */
@@ -199,6 +200,29 @@ export function addSessions(app: FastifyInstance, parts: SessionParts) {
     return reply.code(201).send({ ok: true });
   });
 
+  /**
+   * Keep one sender's program from taking the API away from the others. If
+   * Redis is down we cannot count, and accepting events matters more.
+   */
+  async function limitRequests(request: FastifyRequest, senderId: string) {
+    const minute = Math.floor(Date.now() / 60_000);
+    let count = 0;
+    try {
+      count = await queue.countUse(`api:${senderId}:${minute}`, 60);
+    } catch (error) {
+      request.log.error({ err: error }, 'Requests not counted');
+    }
+    if (count > parts.requestsPerMinute) {
+      const wait = Math.max(1, Math.ceil(((minute + 1) * 60_000 - Date.now()) / 1000));
+      throw new Refusal(
+        429,
+        'too_many',
+        `At most ${parts.requestsPerMinute} requests a minute. Try again in ${wait} seconds.`,
+        wait,
+      );
+    }
+  }
+
   /** For every other route: who is asking, by API key or by session? */
   return async function identify(request: FastifyRequest) {
     const { authorization } = request.headers;
@@ -219,6 +243,7 @@ export function addSessions(app: FastifyInstance, parts: SessionParts) {
           'Send a valid API key as a Bearer token.',
         );
       }
+      await limitRequests(request, row.sender_id);
       request.senderId = row.sender_id;
       return;
     }

@@ -46,6 +46,11 @@ export interface Tables {
     paused_at: Date | null;
     pause_reason: string | null;
     built_in_receiver: BuiltInReceiver | null;
+    usual_ms: number | null;
+    failures_in_a_row: Generated<number>;
+    failing_since: Date | null;
+    rests_until: Date | null;
+    rests_in_a_row: Generated<number>;
   };
   events: {
     id: string;

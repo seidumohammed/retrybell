@@ -36,6 +36,7 @@ const app =
     : buildApp({
         ...parts,
         waits: config.RETRY_WAITS_SECONDS,
+        requestsPerMinute: config.API_REQUESTS_PER_MINUTE,
         demoEnabled: config.DEMO_ENABLED,
         secureCookies: config.NODE_ENV === 'production',
         visitorAddressHeader: config.VISITOR_ADDRESS_HEADER,
