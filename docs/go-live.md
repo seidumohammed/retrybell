@@ -23,7 +23,7 @@ Render allows one free Key Value store for each workspace. If you already have o
 
 1. Open the address. The first visit can take about a minute, because free services sleep after 15 minutes without visitors.
 2. Open the demo, send an event to Studio Nine, and watch it miss twice and then arrive.
-3. Check that limits count real visitors. Send a wrong password 11 times with a made-up `cf-connecting-ip` header that changes each time. The last answer must be 429. If it is 401, visitors can invent their address: remove `VISITOR_ADDRESS_HEADER` in Render and tell me.
+3. Check that limits count real visitors. Send a wrong password 11 times: the last answer must be 429. Then send one more with a made-up `cf-connecting-ip` header. It must be refused, with 403 from Cloudflare or 429 from Retrybell. If it is 401, visitors can invent their address: remove `VISITOR_ADDRESS_HEADER` in Render.
 4. In Render, restart the Key Value store and send another event. It must still arrive.
 
 ## Costs
